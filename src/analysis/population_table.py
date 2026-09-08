@@ -85,33 +85,117 @@ UNREPRODUCED_TABLE3_ROWS = ("Primary Admitting Service", "Cardiovascular disease
 # mild flag alone, so it was almost certainly the union. Emitting the union
 # explicitly settles it rather than leaving the two irreconcilable.
 TABLE3_ANY_OF = [
-    ("Liver disease (any)", ["pre-index_vars:mild_liver_disease",
-                             "pre-index_vars:mild_severe_liver_disease"]),
-    # Candidate reconstruction of the submitted "Cardiovascular disease" row
-    # (1,067, 22.8%), which has no source column of its own. Printed so the
-    # hypothesis can be checked rather than assumed; delete if it does not match.
-    ("Cardiovascular disease (candidate: chf or pvd)",
-     ["pre-index_vars:chf", "pre-index_vars:pvd"]),
-    # Reproducible replacement for the submitted "Primary Admitting Service"
-    # block, which cannot be recovered: those categories were mutually
-    # exclusive and summed to n, whereas these flags are substring matches on
-    # a comma-separated service list, so a patient transferred between services
-    # counts under each. Percentages therefore do not sum to 100.
-    ("Admitting service: any surgical",
-     ["index_vars:surgery", "index_vars:general_surgery",
-      "index_vars:cardiac_surgery", "index_vars:neurosurgery",
-      "index_vars:plastic_surgery", "index_vars:urology",
-      "index_vars:orthopedics", "index_vars:transplant", "index_vars:trauma",
-      "index_vars:otolaryngology", "index_vars:ear_nose_and_throat"]),
-    ("Admitting service: general internal medicine",
-     ["index_vars:general_internal_medicine"]),
-    ("Admitting service: cardiology",
-     ["index_vars:cardiology"]),
-    ("Admitting service: neurology or stroke",
-     ["index_vars:neurology", "index_vars:stroke"]),
-    ("Admitting service: critical care or ICU",
-     ["index_vars:critical_care", "index_vars:icu"]),
+    # Confirmed against population_table.ipynb, cell 12: the submitted
+    # "Liver disease" row is the union of the two flags.
+    ("Liver disease", ["pre-index_vars:mild_liver_disease",
+                       "pre-index_vars:mild_severe_liver_disease"]),
+    # population_table.ipynb, cell 12, defines this as ami OR chf OR pvd, but
+    # guards each with "if in features_df.columns else None" and pre-hosp
+    # vars.csv carries no ami column, so it resolved to chf OR pvd. Reproduces
+    # the submitted 1,067 exactly (1,068 on the 4,692-patient cohort).
+    ("Cardiovascular disease", ["pre-index_vars:ami", "pre-index_vars:chf",
+                                "pre-index_vars:pvd"]),
 ]
+
+
+# population_table.ipynb, cell 5. Matching is exact equality against each
+# comma-separated token, not substring, and the list carries truncated variants
+# ("Cardi", "Gener", "Gastroe") because the source field is cut at 50
+# characters. Reproduced verbatim so the submitted block can be regenerated;
+# its quirks are the published definition, not choices made here. Note that
+# "Nephrology" appears under both Internal Medicine and Other, and that
+# Orthopedics counts as Other rather than Surgery, so the groups overlap.
+ADMITTING_SERVICE_MAP = {
+    "ICU": ["Burn", "Cardiac ICU", "ICU", "Medical ICU", "Neurology ICU"],
+    "Surgery": ["Cardiac Surg", "Cardiac Surgery", "Ear Nose an",
+                "Ear Nose and Throat", "General Surgery",
+                "Gynecologic Oncology", "Neurosurgery", "Otolaryngology",
+                "Plastic Surgery", "Spine", "Surgery", "Transplant", "Trauma",
+                "Urology"],
+    "Cardiology": ["Cardi", "Cardiology"],
+    "Neurology": ["Neurology", "Stroke"],
+    "Internal Medicine": ["General Internal Medicine", "Gastroe",
+                          "Gastroenterology", "Gener", "General",
+                          "General Acute", "General Inter", "General Intern",
+                          "General Internal", "General Internal Medicin",
+                          "Hematology", "Hospital Medicine",
+                          "Infectious Disease", "Nephrology", "Pulmonary",
+                          "Seniors Health", "Speci", "Specialized Geriatrics"],
+    "Other": ["Nephrology", "Adult Psychiatry", "DSL4", "Eating Disorder",
+              "Emerg", "Emergency Medicine", "Family Medicine", "LTC", "Ortho",
+              "Orthopedics", "Physical Medicine and Re",
+              "Physical Medicine and Rehabilitation",
+              "Psychiatric Rehabilitation", "Pulmo"],
+}
+
+
+def admitting_service_block(features_df, group_col="ckd_stage45",
+                            group_labels=("Did not progress", "Progressed"),
+                            col="index_vars:admission_services",
+                            output_dir=None):
+    """The submitted Table 3 admitting-service block, plus what it concealed.
+
+    The submitted block sums to n and reads as mutually exclusive. It is not:
+    the categories overlap, and its "Unknown" row was the residual
+    n - sum(categories), which absorbs the double counting. This emits the six
+    category counts, the residual for comparability with the submitted table,
+    and the true number of patients with no service recorded.
+    """
+    if col not in features_df.columns:
+        print(f"[Population] {col} absent; cannot rebuild the service block")
+        return None
+
+    df = features_df.copy()
+    services = df[col].fillna("")
+    grouping = df[group_col].astype(bool)
+    groups = [("All", slice(None)), (group_labels[0], ~grouping),
+              (group_labels[1], grouping)]
+
+    def cell(mask_series, sub):
+        n_pos = int(mask_series[sub].sum())
+        denom = int(len(services[sub]))
+        return f"{n_pos} ({n_pos / denom * 100:.1f}%)" if denom else "—"
+
+    tokens = services.apply(lambda s: set(str(s).split(",")))
+    flags = {cat: tokens.apply(lambda ts, v=vals: bool(ts & set(v)))
+             for cat, vals in ADMITTING_SERVICE_MAP.items()}
+
+    rows = []
+    for cat in ADMITTING_SERVICE_MAP:
+        rows.append({"Variable": cat,
+                     **{name: cell(flags[cat], sub) for name, sub in groups}})
+
+    none_recorded = services.eq("")
+
+    for label, series, note in [
+        ("Unknown (residual, as submitted)", None, "residual"),
+        ("No service recorded (actual)", none_recorded, "actual"),
+        ("Counted in more than one category", None, "overlap"),
+    ]:
+        row = {"Variable": label}
+        for name, sub in groups:
+            sub_idx = slice(None) if isinstance(sub, slice) else sub
+            denom = int(len(services[sub_idx]))
+            if note == "residual":
+                cat_sum = sum(int(flags[c][sub_idx].sum())
+                              for c in ADMITTING_SERVICE_MAP)
+                n = denom - cat_sum
+            elif note == "actual":
+                n = int(series[sub_idx].sum())
+            else:
+                counts = sum(flags[c][sub_idx].astype(int)
+                             for c in ADMITTING_SERVICE_MAP)
+                n = int((counts > 1).sum())
+            row[name] = f"{n} ({n / denom * 100:.1f}%)" if denom else "—"
+        rows.append(row)
+
+    table = pd.DataFrame(rows)
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
+        path = os.path.join(output_dir, "table3_admitting_service.csv")
+        table.to_csv(path, index=False)
+        print(f"[Population] admitting-service block -> {path}")
+    return table
 
 
 def admission_service_values(features_df, output_dir=None,
@@ -159,9 +243,12 @@ def build_population_table(features_df, group_col="ckd_stage45",
     rows = [{"Variable": "n", **{name: f"{len(sub)}" for name, sub in groups}}]
 
     wanted = ([c for c, _ in TABLE3_CONTINUOUS] + [c for c, _ in TABLE3_BINARY]
-              + [c for c, _ in TABLE3_CATEGORICAL]
-              + [c for _, cols in TABLE3_ANY_OF for c in cols])
+              + [c for c, _ in TABLE3_CATEGORICAL])
     absent = [c for c in wanted if c not in df.columns]
+    # A union row survives a missing input (ami is absent by design), so it is
+    # only a problem when every input of a group is gone.
+    absent += [c for label, cols in TABLE3_ANY_OF
+               if not any(c in df.columns for c in cols) for c in cols]
     if absent:
         print(f"[Population] WARNING: {len(absent)} Table 3 column(s) absent "
               f"and therefore omitted: {absent}")
@@ -453,6 +540,8 @@ def run_population_analyses(data, output_dir, feature_counts=(1, 6, 11, 100, 303
     if cohort_tables:
         out["table3"] = build_population_table(cohort_df, output_dir=output_dir)
         out["admission_services"] = admission_service_values(
+            cohort_df, output_dir=output_dir)
+        out["service_block"] = admitting_service_block(
             cohort_df, output_dir=output_dir)
         out["sample_size"] = sample_size_report(
             n_patients=int(len(cohort_df)),
