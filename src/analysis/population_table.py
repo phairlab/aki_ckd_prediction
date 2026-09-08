@@ -105,7 +105,7 @@ TABLE3_ANY_OF = [
 # its quirks are the published definition, not choices made here. Note that
 # "Nephrology" appears under both Internal Medicine and Other, and that
 # Orthopedics counts as Other rather than Surgery, so the groups overlap.
-ADMITTING_SERVICE_MAP = {
+ADMITTING_SERVICE_MAP_AS_PUBLISHED = {
     "ICU": ["Burn", "Cardiac ICU", "ICU", "Medical ICU", "Neurology ICU"],
     "Surgery": ["Cardiac Surg", "Cardiac Surgery", "Ear Nose an",
                 "Ear Nose and Throat", "General Surgery",
@@ -129,10 +129,36 @@ ADMITTING_SERVICE_MAP = {
 }
 
 
+def _corrected_service_map():
+    """The published mapping with two unambiguous defects repaired.
+
+    1. "Nephrology" was listed under both Internal Medicine and Other, so those
+       patients were counted twice. Cell 18 of the notebook has a commented-out
+       Nephrology row, so this is a leftover from when it was its own category.
+       Removed from Other: 7 patients.
+    2. "Critical Care" appears in no category at all, though the ICU list holds
+       Medical ICU, Cardiac ICU and Neurology ICU. Those 35 patients fell into
+       the residual. Added to ICU.
+
+    Deliberately not changed: "Orthopedics" and "Ortho" sit under Other rather
+    than Surgery. That is a categorisation preference rather than a defect, and
+    it moves 129 patients, so it is left for the authors to decide.
+    """
+    import copy
+
+    m = copy.deepcopy(ADMITTING_SERVICE_MAP_AS_PUBLISHED)
+    m["Other"] = [s for s in m["Other"] if s != "Nephrology"]
+    m["ICU"] = m["ICU"] + ["Critical Care"]
+    return m
+
+
+ADMITTING_SERVICE_MAP = _corrected_service_map()
+
+
 def admitting_service_block(features_df, group_col="ckd_stage45",
                             group_labels=("Did not progress", "Progressed"),
                             col="index_vars:admission_services",
-                            output_dir=None):
+                            output_dir=None, mapping=None, filename=None):
     """The submitted Table 3 admitting-service block, plus what it concealed.
 
     The submitted block sums to n and reads as mutually exclusive. It is not:
@@ -156,12 +182,13 @@ def admitting_service_block(features_df, group_col="ckd_stage45",
         denom = int(len(services[sub]))
         return f"{n_pos} ({n_pos / denom * 100:.1f}%)" if denom else "—"
 
+    mapping = ADMITTING_SERVICE_MAP if mapping is None else mapping
     tokens = services.apply(lambda s: set(str(s).split(",")))
     flags = {cat: tokens.apply(lambda ts, v=vals: bool(ts & set(v)))
-             for cat, vals in ADMITTING_SERVICE_MAP.items()}
+             for cat, vals in mapping.items()}
 
     rows = []
-    for cat in ADMITTING_SERVICE_MAP:
+    for cat in mapping:
         rows.append({"Variable": cat,
                      **{name: cell(flags[cat], sub) for name, sub in groups}})
 
@@ -178,13 +205,13 @@ def admitting_service_block(features_df, group_col="ckd_stage45",
             denom = int(len(services[sub_idx]))
             if note == "residual":
                 cat_sum = sum(int(flags[c][sub_idx].sum())
-                              for c in ADMITTING_SERVICE_MAP)
+                              for c in mapping)
                 n = denom - cat_sum
             elif note == "actual":
                 n = int(series[sub_idx].sum())
             else:
                 counts = sum(flags[c][sub_idx].astype(int)
-                             for c in ADMITTING_SERVICE_MAP)
+                             for c in mapping)
                 n = int((counts > 1).sum())
             row[name] = f"{n} ({n / denom * 100:.1f}%)" if denom else "—"
         rows.append(row)
@@ -192,7 +219,8 @@ def admitting_service_block(features_df, group_col="ckd_stage45",
     table = pd.DataFrame(rows)
     if output_dir:
         os.makedirs(output_dir, exist_ok=True)
-        path = os.path.join(output_dir, "table3_admitting_service.csv")
+        path = os.path.join(output_dir,
+                            filename or "table3_admitting_service.csv")
         table.to_csv(path, index=False)
         print(f"[Population] admitting-service block -> {path}")
     return table
@@ -543,6 +571,10 @@ def run_population_analyses(data, output_dir, feature_counts=(1, 6, 11, 100, 303
             cohort_df, output_dir=output_dir)
         out["service_block"] = admitting_service_block(
             cohort_df, output_dir=output_dir)
+        out["service_block_as_published"] = admitting_service_block(
+            cohort_df, output_dir=output_dir,
+            mapping=ADMITTING_SERVICE_MAP_AS_PUBLISHED,
+            filename="table3_admitting_service_as_published.csv")
         out["sample_size"] = sample_size_report(
             n_patients=int(len(cohort_df)),
             n_events=int(np.asarray(data["labels"]).sum()),
