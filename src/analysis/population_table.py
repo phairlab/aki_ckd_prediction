@@ -172,7 +172,12 @@ def admitting_service_block(features_df, group_col="ckd_stage45",
         return None
 
     df = features_df.copy()
-    services = df[col].fillna("")
+    # Missing arrives as NaN in the real extract, but the ETL fills some
+    # categorical columns with "?" and the smoke generator emits it directly,
+    # so both spellings must count as "no service recorded" rather than as a
+    # service that happens to match no category.
+    services = (df[col].fillna("").astype(str).str.strip()
+                .replace({"?": "", "nan": "", "None": ""}))
     grouping = df[group_col].astype(bool)
     groups = [("All", slice(None)), (group_labels[0], ~grouping),
               (group_labels[1], grouping)]
@@ -194,9 +199,26 @@ def admitting_service_block(features_df, group_col="ckd_stage45",
 
     none_recorded = services.eq("")
 
+    # A service that matches no category is invisible in a non-exclusive
+    # layout: the patient appears in no category row and is not "no service
+    # recorded" either, so they drop out of the table silently. "Critical Care"
+    # did exactly that for 35 patients under the published mapping.
+    unmapped = ~none_recorded
+    for f in flags.values():
+        unmapped = unmapped & ~f
+    n_unmapped = int(unmapped.sum())
+    if n_unmapped:
+        offenders = (services[unmapped].value_counts().head(10).to_dict())
+        print(f"[Population] WARNING: {n_unmapped} patient(s) have an admitting "
+              f"service that matches no category, so they appear in no row: "
+              f"{offenders}")
+        print("[Population] Add the service to ADMITTING_SERVICE_MAP or the "
+              "block will not account for every patient.")
+
     for label, series, note in [
         ("Unknown (residual, as submitted)", None, "residual"),
         ("No service recorded (actual)", none_recorded, "actual"),
+        ("Service recorded but unmapped", unmapped, "actual"),
         ("Counted in more than one category", None, "overlap"),
     ]:
         row = {"Variable": label}
