@@ -92,6 +92,25 @@ TABLE3_ANY_OF = [
     # hypothesis can be checked rather than assumed; delete if it does not match.
     ("Cardiovascular disease (candidate: chf or pvd)",
      ["pre-index_vars:chf", "pre-index_vars:pvd"]),
+    # Reproducible replacement for the submitted "Primary Admitting Service"
+    # block, which cannot be recovered: those categories were mutually
+    # exclusive and summed to n, whereas these flags are substring matches on
+    # a comma-separated service list, so a patient transferred between services
+    # counts under each. Percentages therefore do not sum to 100.
+    ("Admitting service: any surgical",
+     ["index_vars:surgery", "index_vars:general_surgery",
+      "index_vars:cardiac_surgery", "index_vars:neurosurgery",
+      "index_vars:plastic_surgery", "index_vars:urology",
+      "index_vars:orthopedics", "index_vars:transplant", "index_vars:trauma",
+      "index_vars:otolaryngology", "index_vars:ear_nose_and_throat"]),
+    ("Admitting service: general internal medicine",
+     ["index_vars:general_internal_medicine"]),
+    ("Admitting service: cardiology",
+     ["index_vars:cardiology"]),
+    ("Admitting service: neurology or stroke",
+     ["index_vars:neurology", "index_vars:stroke"]),
+    ("Admitting service: critical care or ICU",
+     ["index_vars:critical_care", "index_vars:icu"]),
 ]
 
 
