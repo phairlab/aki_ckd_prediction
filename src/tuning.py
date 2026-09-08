@@ -465,11 +465,17 @@ def summarise_tuning(output_dir: str) -> Optional[dict]:
     param_cols = [c for c in df.columns if c.startswith("param_")]
     stability = {}
     for col in param_cols:
-        vals = df[col].dropna()
-        if vals.empty:
-            continue
+        raw = df[col]
+        if raw.notna().sum() == 0:
+            continue                      # never searched for this model type
+        # A categorical whose selected value is None (class weighting off, say)
+        # reaches this frame as NaN. Dropping those made a parameter that
+        # actually varied look perfectly stable: class weighting was recorded
+        # in one of ten transformer folds and was reported as fixed.
+        vals = raw.where(raw.notna(), "none")
         stability[col.replace("param_", "")] = {
             "n_distinct_across_folds": int(vals.nunique()),
+            "n_folds_with_explicit_value": int(raw.notna().sum()),
             "modal_value": str(vals.mode().iloc[0]) if len(vals.mode()) else None,
             "values": [str(v) for v in vals.tolist()],
         }

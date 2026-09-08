@@ -168,7 +168,8 @@ def run_training_stage(args, devices):
     """Nested CV for each selected experiment. Returns {name: results_dir}."""
     from src.data_preprocessing import preprocess_data
     from src.cross_validation import run_cross_validation
-    from src.analysis.population_table import run_population_analyses
+    from src.analysis.population_table import (run_population_analyses,
+                                                promote_largest_missingness)
 
     names = args.experiments or config.EXPERIMENT_SETS[args.experiments_set]
     names = [config.resolve_experiment_name(n) for n in names]
@@ -212,15 +213,22 @@ def run_training_stage(args, devices):
 
         data = preprocess_data(exp)
 
-        # Population, missingness and sample-size tables depend only on the
-        # cohort, so they are produced once from the first experiment's data.
+        # Table 3 and the sample-size table depend only on the cohort, so they
+        # are produced once. Missingness depends on the experiment's feature
+        # set, so it is produced for every experiment: taking it from whichever
+        # ran first reported the missingness of a single column.
+        run_population_analyses(data, config.get_reports_dir(), label=name,
+                                cohort_tables=not population_done)
         if not population_done:
-            run_population_analyses(data, config.get_reports_dir())
             data["cohort_log"].save(config.get_reports_dir())
             population_done = True
 
         experiment_dirs[name] = run_cross_validation(
             exp, data, devices=devices, sequential=args.sequential)
+
+    # The manuscript quotes missingness over the candidate feature set, so the
+    # unsuffixed file must be the widest one produced by this run.
+    promote_largest_missingness(config.get_reports_dir())
 
     return experiment_dirs
 

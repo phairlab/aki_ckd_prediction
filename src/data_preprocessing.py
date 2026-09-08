@@ -42,7 +42,8 @@ from james_score_helpers import (
     age_mapping, stage_mapping,
     baseline_creatinine_mapping, discharge_creatinine_mapping,
     albuminuria_status_mapping,
-    get_baseline_creatinine, get_discharge_creatinine, get_albuminuria_status,
+    get_baseline_creatinine, get_discharge_creatinine, get_peak_creatinine,
+    get_albuminuria_status,
     report_unknown_units, report_unknown_pcr_units,
 )
 
@@ -215,7 +216,7 @@ def cohort_cache_key():
             parts.append("logic:" + hashlib.sha256(f.read()).hexdigest()[:16])
 
     parts.append(f"upcr:{getattr(config, 'ALBUMINURIA_INCLUDE_UPCR', False)}")
-    parts.append("schema:2")          # bump if the cached frame's shape changes
+    parts.append("schema:3")          # bump if the cached frame's shape changes
 
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:24]
 
@@ -331,6 +332,20 @@ def build_scored_cohort(cohort_log=None, verbose=True, use_cache=True):
         axis=1)
     features_df["discharge_creatinine_points"] = \
         features_df.discharge_creatinine_raw.map(discharge_creatinine_mapping)
+
+    # Peak in-hospital creatinine and the James age band are descriptive only:
+    # they appear in Table 3 and are never model inputs (the "_raw" and
+    # "_band" suffixes are in EXCLUDED_PATTERNS). get_peak_creatinine
+    # applies the same test-name filter as the baseline and discharge
+    # selectors, so the three rows of Table 3 are mutually consistent.
+    features_df["peak_creatinine_raw"] = features_df.apply(
+        lambda row: get_peak_creatinine(
+            row["patient_id"], all_labs_df, row["admit_date"], row["discharge_date"]),
+        axis=1)
+    features_df["age_admit_band"] = pd.cut(
+        features_df.age_admit,
+        bins=[-float("inf"), 49, 59, 69, 79, 89, float("inf")],
+        labels=["< 50", "50-59", "60-69", "70-79", "80-89", "90+"])
 
     include_upcr = getattr(config, "ALBUMINURIA_INCLUDE_UPCR", False)
     features_df["albuminuria_status_raw"] = features_df.apply(
@@ -513,7 +528,7 @@ def _apply_rowwise_stage_fills(features_df):
 
 
 EXCLUDED_PATTERNS = (
-    "patient_id", "_raw", "_date", "after",
+    "patient_id", "_raw", "_date", "after", "_band",
     "ckd_or_death", "ckd_stage45", "_points",
     "alberta_score", "james_score",
     "days_to_death", "death_within_1yr",

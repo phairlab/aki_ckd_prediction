@@ -10,7 +10,7 @@ which TRIPOD+AI requires:
 
 * A missing-data table (TRIPOD+AI item 11). The submitted manuscript computed
   median missingness and printed it to the console; nothing reached the paper.
-  With 478 candidate variables drawn from routine care, per-variable
+  With 303 candidate variables drawn from routine care, per-variable
   missingness is material to whether the expanded feature set could have worked
   at all.
 
@@ -40,11 +40,13 @@ TABLE3_CONTINUOUS = [
     ("james_score", "James score"),
     ("baseline_creatinine_raw", "Baseline creatinine (mg/dL)"),
     ("discharge_creatinine_raw", "Discharge creatinine (mg/dL)"),
+    ("peak_creatinine_raw", "Peak creatinine during admission (mg/dL)"),
 ]
 
 TABLE3_BINARY = [
     ("sex", "Sex (female)"),
-    ("index_vars:icu", "Received ICU care"),
+    ("index_vars:icu_inhosp", "Received ICU care"),
+    ("index_vars:icu", "ICU admitting service"),
     ("index_vars:sepsis", "Sepsis"),
     ("index_vars:cardiac_surgery", "Cardiac surgery"),
     ("index_vars:mechanical_ventilation", "Mechanical ventilation"),
@@ -53,13 +55,28 @@ TABLE3_BINARY = [
     ("pre-index_vars:chf", "Heart failure"),
     ("pre-index_vars:pvd", "Peripheral vascular disease"),
     ("pre-index_vars:cancer", "Cancer"),
+    ("pre-index_vars:mild_liver_disease", "Liver disease"),
     ("death_within_1yr", "Died within one year"),
 ]
 
 TABLE3_CATEGORICAL = [
     ("highest_stage", "Highest AKI stage"),
     ("albuminuria_status_raw", "Albuminuria status"),
+    ("age_admit_band", "Age category"),
 ]
+
+# Rows of the submitted Table 3 this function deliberately does not reproduce:
+#
+# * "Primary Admitting Service". The ETL derives non-exclusive per-service
+#   flags with a substring match, so a patient under two services counts under
+#   both. The submitted breakdown is mutually exclusive and sums to n, so it
+#   came from a different derivation and cannot be reproduced from these
+#   columns without re-deriving the categorisation.
+# * "Cardiovascular disease". There is no such column. `pre-hosp vars.csv`
+#   supplies chf, pvd, pud, mild_liver_disease, mild_severe_liver_disease,
+#   cancer, hypertension, diabetes, gout and covid_test_result, and none of
+#   them is a composite cardiovascular flag.
+UNREPRODUCED_TABLE3_ROWS = ("Primary Admitting Service", "Cardiovascular disease")
 
 
 def build_population_table(features_df, group_col="ckd_stage45",
@@ -80,6 +97,15 @@ def build_population_table(features_df, group_col="ckd_stage45",
               (group_labels[1], df[grouping])]
 
     rows = [{"Variable": "n", **{name: f"{len(sub)}" for name, sub in groups}}]
+
+    wanted = ([c for c, _ in TABLE3_CONTINUOUS] + [c for c, _ in TABLE3_BINARY]
+              + [c for c, _ in TABLE3_CATEGORICAL])
+    absent = [c for c in wanted if c not in df.columns]
+    if absent:
+        print(f"[Population] WARNING: {len(absent)} Table 3 column(s) absent "
+              f"and therefore omitted: {absent}")
+        print("[Population] A row missing here silently leaves the manuscript "
+              "carrying its previous value. Fix the name or drop the entry.")
 
     for col, label in TABLE3_CONTINUOUS:
         if col not in df.columns:
@@ -106,7 +132,14 @@ def build_population_table(features_df, group_col="ckd_stage45",
         if col not in df.columns:
             continue
         rows.append({"Variable": label, **{name: "" for name, _ in groups}})
-        for level in sorted(df[col].dropna().unique(), key=str):
+        # An ordered Categorical (e.g. the age bands) carries its own order;
+        # sorting those by string puts "< 50" last.
+        if isinstance(df[col].dtype, pd.CategoricalDtype):
+            levels = [lv for lv in df[col].cat.categories
+                      if (df[col] == lv).any()]
+        else:
+            levels = sorted(df[col].dropna().unique(), key=str)
+        for level in levels:
             row = {"Variable": f"    {level}"}
             for name, sub in groups:
                 n_level = int((sub[col] == level).sum())
@@ -129,7 +162,7 @@ def build_population_table(features_df, group_col="ckd_stage45",
 # ---------------------------------------------------------------------------
 
 def missingness_report(features_df, feature_columns, output_dir=None,
-                       top_n=40):
+                       top_n=40, stem=""):
     """Per-variable missingness, with the distribution summarised.
 
     Also reports missingness stratified by outcome: a variable missing
@@ -185,10 +218,13 @@ def missingness_report(features_df, feature_columns, output_dir=None,
 
     if output_dir:
         os.makedirs(output_dir, exist_ok=True)
+        suffix = f"_{stem}" if stem else ""
         table.head(top_n).to_csv(
-            os.path.join(output_dir, "missingness_top.csv"), index=False)
-        table.to_csv(os.path.join(output_dir, "missingness_all.csv"), index=False)
-        with open(os.path.join(output_dir, "missingness_summary.json"), "w") as f:
+            os.path.join(output_dir, f"missingness_top{suffix}.csv"), index=False)
+        table.to_csv(
+            os.path.join(output_dir, f"missingness_all{suffix}.csv"), index=False)
+        with open(os.path.join(output_dir,
+                               f"missingness_summary{suffix}.json"), "w") as f:
             json.dump(summary, f, indent=2)
         print(f"[Missingness] -> {output_dir}")
 
@@ -323,19 +359,67 @@ def sample_size_report(n_patients, n_events, feature_counts, output_dir=None):
 # Orchestration
 # ---------------------------------------------------------------------------
 
-def run_population_analyses(data, output_dir, feature_counts=(1, 6, 11, 100, 478)):
-    """Table 3, missingness and sample-size adequacy in one call."""
-    print(f"\n{'=' * 70}\nPOPULATION, MISSINGNESS AND SAMPLE SIZE\n{'=' * 70}")
+def run_population_analyses(data, output_dir, feature_counts=(1, 6, 11, 100, 303),
+                            label="", cohort_tables=True):
+    """Table 3, missingness and sample-size adequacy.
+
+    Table 3 and the sample-size table describe the cohort, so they are produced
+    once per run. Missingness describes a *feature set*, so it is produced once
+    per experiment and written to its own file: computing it from whichever
+    experiment happens to run first reports the missingness of that experiment's
+    inputs, which for `logreg_james_score` is a single column.
+    """
+    banner = "POPULATION, MISSINGNESS AND SAMPLE SIZE" if cohort_tables \
+        else f"MISSINGNESS ({label or 'unlabelled'})"
+    print(f"\n{'=' * 70}\n{banner}\n{'=' * 70}")
     features_df = data["features_df"]
 
-    table3 = build_population_table(features_df, output_dir=output_dir)
-    missing_table, missing_summary = missingness_report(
-        features_df, list(data["feature_names"]), output_dir=output_dir)
-    size_table = sample_size_report(
-        n_patients=int(len(features_df)),
-        n_events=int(np.asarray(data["labels"]).sum()),
-        feature_counts=feature_counts,
-        output_dir=output_dir)
+    out = {}
+    if cohort_tables:
+        out["table3"] = build_population_table(features_df, output_dir=output_dir)
+        out["sample_size"] = sample_size_report(
+            n_patients=int(len(features_df)),
+            n_events=int(np.asarray(data["labels"]).sum()),
+            feature_counts=feature_counts,
+            output_dir=output_dir)
 
-    return {"table3": table3, "missingness": missing_table,
-            "missingness_summary": missing_summary, "sample_size": size_table}
+    missing_table, missing_summary = missingness_report(
+        features_df, list(data["feature_names"]), output_dir=output_dir,
+        stem=label)
+    out["missingness"] = missing_table
+    out["missingness_summary"] = missing_summary
+    return out
+
+
+def promote_largest_missingness(output_dir):
+    """Copy the widest per-experiment missingness table to the plain filename.
+
+    The manuscript quotes missingness over the *candidate* feature set, so the
+    unsuffixed file must be the widest one, not an arbitrary experiment's.
+    """
+    import glob
+    import shutil
+
+    best, best_rows = None, -1
+    for path in glob.glob(os.path.join(output_dir, "missingness_all_*.csv")):
+        try:
+            rows = sum(1 for _ in open(path)) - 1
+        except OSError:
+            continue
+        if rows > best_rows:
+            best, best_rows = path, rows
+    if best is None:
+        return None
+
+    stem = os.path.basename(best)[len("missingness_all_"):-len(".csv")]
+    for kind in ("all", "top"):
+        src = os.path.join(output_dir, f"missingness_{kind}_{stem}.csv")
+        if os.path.exists(src):
+            shutil.copyfile(src, os.path.join(output_dir,
+                                              f"missingness_{kind}.csv"))
+    src = os.path.join(output_dir, f"missingness_summary_{stem}.json")
+    if os.path.exists(src):
+        shutil.copyfile(src, os.path.join(output_dir, "missingness_summary.json"))
+    print(f"[Missingness] widest feature set is '{stem}' ({best_rows} variables); "
+          f"copied to missingness_all.csv / missingness_top.csv")
+    return stem
