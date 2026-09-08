@@ -55,7 +55,8 @@ TABLE3_BINARY = [
     ("pre-index_vars:chf", "Heart failure"),
     ("pre-index_vars:pvd", "Peripheral vascular disease"),
     ("pre-index_vars:cancer", "Cancer"),
-    ("pre-index_vars:mild_liver_disease", "Liver disease"),
+    ("pre-index_vars:mild_liver_disease", "Liver disease (mild)"),
+    ("pre-index_vars:mild_severe_liver_disease", "Liver disease (severe)"),
     ("death_within_1yr", "Died within one year"),
 ]
 
@@ -78,6 +79,46 @@ TABLE3_CATEGORICAL = [
 #   them is a composite cardiovascular flag.
 UNREPRODUCED_TABLE3_ROWS = ("Primary Admitting Service", "Cardiovascular disease")
 
+# Rows that are the union of several flags. `pre-hosp vars.csv` carries
+# mild_liver_disease and mild_severe_liver_disease separately, and the submitted
+# Table 3 reported a single "Liver disease" row at 9.2% against 5.9% for the
+# mild flag alone, so it was almost certainly the union. Emitting the union
+# explicitly settles it rather than leaving the two irreconcilable.
+TABLE3_ANY_OF = [
+    ("Liver disease (any)", ["pre-index_vars:mild_liver_disease",
+                             "pre-index_vars:mild_severe_liver_disease"]),
+    # Candidate reconstruction of the submitted "Cardiovascular disease" row
+    # (1,067, 22.8%), which has no source column of its own. Printed so the
+    # hypothesis can be checked rather than assumed; delete if it does not match.
+    ("Cardiovascular disease (candidate: chf or pvd)",
+     ["pre-index_vars:chf", "pre-index_vars:pvd"]),
+]
+
+
+def admission_service_values(features_df, output_dir=None,
+                             col="index_vars:admission_services"):
+    """Value counts for the raw admitting-service string.
+
+    The submitted Table 3 carries a mutually exclusive "Primary Admitting
+    Service" block summing to n, but the ETL only derives non-exclusive
+    substring flags, so that block cannot be reproduced without knowing how a
+    single service was chosen. Dumping the raw strings is what makes it
+    possible to work out the rule instead of guessing at it.
+    """
+    if col not in features_df.columns:
+        print(f"[Population] {col} absent; cannot audit admitting services")
+        return None
+    counts = (features_df[col].fillna("(missing)").value_counts()
+              .rename_axis("admission_services").reset_index(name="n_patients"))
+    counts["pct"] = (counts["n_patients"] / len(features_df) * 100).round(2)
+    if output_dir:
+        os.makedirs(output_dir, exist_ok=True)
+        path = os.path.join(output_dir, "admission_services_values.csv")
+        counts.to_csv(path, index=False)
+        print(f"[Population] {len(counts)} distinct admitting-service strings "
+              f"-> {path}")
+    return counts
+
 
 def build_population_table(features_df, group_col="ckd_stage45",
                            group_labels=("Did not progress", "Progressed"),
@@ -99,7 +140,8 @@ def build_population_table(features_df, group_col="ckd_stage45",
     rows = [{"Variable": "n", **{name: f"{len(sub)}" for name, sub in groups}}]
 
     wanted = ([c for c, _ in TABLE3_CONTINUOUS] + [c for c, _ in TABLE3_BINARY]
-              + [c for c, _ in TABLE3_CATEGORICAL])
+              + [c for c, _ in TABLE3_CATEGORICAL]
+              + [c for _, cols in TABLE3_ANY_OF for c in cols])
     absent = [c for c in wanted if c not in df.columns]
     if absent:
         print(f"[Population] WARNING: {len(absent)} Table 3 column(s) absent "
@@ -126,6 +168,17 @@ def build_population_table(features_df, group_col="ckd_stage45",
             n_pos = int(np.nansum(values.to_numpy() > 0))
             denom = int(values.notna().sum())
             row[name] = (f"{n_pos} ({n_pos / denom * 100:.1f}%)" if denom else "—")
+        rows.append(row)
+
+    for label, cols in TABLE3_ANY_OF:
+        present_cols = [c for c in cols if c in df.columns]
+        if not present_cols:
+            continue
+        row = {"Variable": label}
+        for name, sub in groups:
+            flags = sub[present_cols].apply(pd.to_numeric, errors="coerce")
+            n_pos = int((flags.fillna(0) > 0).any(axis=1).sum())
+            row[name] = f"{n_pos} ({n_pos / len(sub) * 100:.1f}%)" if len(sub) else "—"
         rows.append(row)
 
     for col, label in TABLE3_CATEGORICAL:
@@ -380,6 +433,8 @@ def run_population_analyses(data, output_dir, feature_counts=(1, 6, 11, 100, 303
     out = {}
     if cohort_tables:
         out["table3"] = build_population_table(cohort_df, output_dir=output_dir)
+        out["admission_services"] = admission_service_values(
+            cohort_df, output_dir=output_dir)
         out["sample_size"] = sample_size_report(
             n_patients=int(len(cohort_df)),
             n_events=int(np.asarray(data["labels"]).sum()),
