@@ -457,6 +457,14 @@ def preprocess_data(exp_config, cohort_log=None, verbose=True):
     # ------------------------------------------------------------------
     # Feature selection for this experiment
     # ------------------------------------------------------------------
+    # Keep the pre-encoding cohort. _select_feature_columns one-hot encodes and
+    # returns a reshaped frame, so `features_df` below is experiment-specific:
+    # the expanded set loses highest_stage and the index_vars/pre-index_vars
+    # binaries to encoding. Table 3 describes the cohort, not an experiment, so
+    # it must be built from this frame or its contents depend on which
+    # experiment happened to produce it.
+    cohort_df = features_df.copy()
+
     features_df, feature_columns = _select_feature_columns(features_df, feature_set)
 
     labels = (features_df["ckd_or_death"] if target == "ckdordeath"
@@ -493,6 +501,7 @@ def preprocess_data(exp_config, cohort_log=None, verbose=True):
         "feature_names": feature_names,
         "patient_ids": patient_ids,
         "features_df": features_df,
+        "cohort_df": cohort_df,
         "imputation_plan": build_imputation_plan(feature_names),
         "cohort_log": log,
         "missingness": missingness,

@@ -95,18 +95,26 @@ fi
     --eval-suite-dir "$EVAL_SUITE" \
     ${EXTRA[@]+"${EXTRA[@]}"}
 
-# Locate the reports directory the pipeline actually used
-REPORTS="$("$PYTHON" - <<PY
-import sys; sys.path.insert(0, "$HERE")
-import config
-config.USE_SMOKE_DATA = "$DATA_FLAG" == "--smoke"
-config.USE_NONSENSE_DATA = "$DATA_FLAG" == "--nonsense"
-print(config.get_reports_dir())
-PY
-)"
+# Locate the reports directory the pipeline actually used. It writes the
+# resolved path here; re-deriving it in a fresh interpreter got it wrong,
+# because RUN_LABEL is set from the command line and defaults to the tuning
+# profile, so the recomputed path omitted the label subdirectory and stages 2
+# and 3 were skipped on every run while the script still exited 0.
+if [[ -f "$HERE/.last_run_reports" ]]; then
+    REPORTS="$(cat "$HERE/.last_run_reports")"
+else
+    echo "ERROR: $HERE/.last_run_reports was not written; cannot locate the" >&2
+    echo "reports directory for stages 2 and 3. Did the pipeline stage fail?" >&2
+    exit 1
+fi
 
 # ---------------------------------------------------------------------------
 banner "STAGES 2 & 3 — evaluation and reclassification"
+if [[ ! -f "$REPORTS/run_evaluation.sh" ]]; then
+    echo "ERROR: $REPORTS/run_evaluation.sh does not exist." >&2
+    echo "Stages 2 and 3 cannot run. This is a failure, not a skip." >&2
+    exit 1
+fi
 if [[ ! -d "$EVAL_SUITE" ]]; then
     cat <<EOF
 The evaluation suite was not found at:

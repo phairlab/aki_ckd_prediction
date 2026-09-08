@@ -185,3 +185,4 @@ reports/
 
 # Cohort cache
 .cache/
+.last_run_reports

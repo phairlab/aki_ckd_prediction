@@ -135,6 +135,11 @@ def parse_args():
                         "in case a reviewer asks; see config.py. Writes to "
                         "separate '<name>_upcr' directories.")
 
+    p.add_argument("--population-only", action="store_true",
+                   help="Build the scored cohort and write Table 3, the "
+                        "missingness tables and the sample-size table, then "
+                        "stop. No training, no evaluation. Use this when only "
+                        "the cohort description has changed")
     p.add_argument("--analyses-only", action="store_true",
                    help="Skip training; run the post-hoc analyses on existing results")
     p.add_argument("--skip-analyses", action="store_true",
@@ -231,6 +236,39 @@ def run_training_stage(args, devices):
     promote_largest_missingness(config.get_reports_dir())
 
     return experiment_dirs
+
+
+def run_population_only_stage(args):
+    """Table 3, missingness and sample size, without training anything.
+
+    These describe the cohort and the candidate feature set, so they do not
+    depend on any fitted model. Missingness is computed from the widest feature
+    set, which is what the manuscript quotes.
+    """
+    from dataclasses import replace
+    from src.data_preprocessing import preprocess_data
+    from src.analysis.population_table import (run_population_analyses,
+                                               promote_largest_missingness)
+
+    name = config.resolve_experiment_name("xgb_expanded")
+    exp = config.ALL_EXPERIMENTS[name]
+    if args.target:
+        exp = replace(exp, target=args.target)
+
+    reports = config.get_reports_dir()
+    data = preprocess_data(exp)
+    run_population_analyses(data, reports, label=name, cohort_tables=True)
+    data["cohort_log"].save(reports)
+    promote_largest_missingness(reports)
+
+    print(f"\n{'#' * 70}")
+    print("# --population-only: nothing was trained.")
+    print("#")
+    print(f"#   {os.path.join(reports, 'table3_population.csv')}")
+    print(f"#   {os.path.join(reports, 'cohort_flow.csv')}")
+    print(f"#   {os.path.join(reports, 'missingness_all.csv')}")
+    print(f"#   {os.path.join(reports, 'sample_size_adequacy.csv')}")
+    print(f"{'#' * 70}\n")
 
 
 def write_ordering_file(experiment_dirs):
@@ -539,6 +577,18 @@ def main():
     else:
         config.RUN_LABEL = args.tuning
 
+    # Record the resolved reports directory so wrapper scripts do not have to
+    # re-derive it. run_all.sh used to recompute it in a fresh interpreter that
+    # never set RUN_LABEL, so it looked for run_evaluation.sh one directory too
+    # high, skipped stages 2 and 3, and still exited 0.
+    try:
+        os.makedirs(config.get_reports_dir(), exist_ok=True)
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               ".last_run_reports"), "w") as _f:
+            _f.write(config.get_reports_dir())
+    except OSError:
+        pass
+
     if args.albuminuria_upcr:
         config.ALBUMINURIA_INCLUDE_UPCR = True
 
@@ -588,6 +638,10 @@ def main():
         print("# Then re-run without --etl-only, and add --skip-etl to reuse")
         print("# the features.csv this just built.")
         print(f"{'#' * 70}\n")
+        return
+
+    if args.population_only:
+        run_population_only_stage(args)
         return
 
     if args.analyses_only:

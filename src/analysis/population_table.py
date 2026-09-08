@@ -373,12 +373,15 @@ def run_population_analyses(data, output_dir, feature_counts=(1, 6, 11, 100, 303
         else f"MISSINGNESS ({label or 'unlabelled'})"
     print(f"\n{'=' * 70}\n{banner}\n{'=' * 70}")
     features_df = data["features_df"]
+    # Table 3 describes the cohort, so it uses the pre-encoding frame; the
+    # encoded one is experiment-specific and loses categorical columns.
+    cohort_df = data.get("cohort_df", features_df)
 
     out = {}
     if cohort_tables:
-        out["table3"] = build_population_table(features_df, output_dir=output_dir)
+        out["table3"] = build_population_table(cohort_df, output_dir=output_dir)
         out["sample_size"] = sample_size_report(
-            n_patients=int(len(features_df)),
+            n_patients=int(len(cohort_df)),
             n_events=int(np.asarray(data["labels"]).sum()),
             feature_counts=feature_counts,
             output_dir=output_dir)
