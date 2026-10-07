@@ -365,6 +365,12 @@ def run_etl():
            "obstructive_uropathy", "sepsis", "admission_services"]
         + [s.lower().replace(" ", "_") for s in SERVICE_LIST]
     )
+    # "icu" and "cardiac_surgery" are named explicitly above and are also
+    # produced by the SERVICE_LIST loop, and SERVICE_LIST itself lists
+    # "Transplant" twice. Selecting a repeated name returns the column twice,
+    # which put three redundant columns into features.csv and split gain
+    # across them. De-duplicate, preserving order.
+    cols_keep = list(dict.fromkeys(cols_keep))
     index_vars = index_vars[cols_keep]
     index_vars = index_vars.add_prefix("index_vars:")
     index_vars.rename(columns={"index_vars:patient_id": "patient_id"}, inplace=True)

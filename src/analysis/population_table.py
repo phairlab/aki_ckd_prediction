@@ -568,7 +568,7 @@ def sample_size_report(n_patients, n_events, feature_counts, output_dir=None):
 # Orchestration
 # ---------------------------------------------------------------------------
 
-def run_population_analyses(data, output_dir, feature_counts=(1, 6, 11, 100, 303),
+def run_population_analyses(data, output_dir, feature_counts=(1, 6, 11, 100, 300),
                             label="", cohort_tables=True):
     """Table 3, missingness and sample-size adequacy.
 
