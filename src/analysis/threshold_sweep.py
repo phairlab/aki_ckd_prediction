@@ -36,6 +36,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+import config
 from src.analysis.predictions import threshold_metrics
 
 
@@ -256,6 +257,12 @@ def emit_nri_sweep_commands(experiment_dirs, baseline_name, thresholds,
             f"    --threshold {t} \\",
             "    --recalibrate \\",
             "    --bootstrap 2000 \\",
+            # Without a seed, each invocation draws its own bootstrap, so the
+            # 20% row here and Table 5 -- same data, same estimate -- came back
+            # with different confidence intervals. Reviewer CW caught it on the
+            # submitted version. Must match the --seed that run_evaluation.sh
+            # passes to nri.py for Table 5.
+            f"    --seed {config.RANDOM_SEED} \\",
             f'    --output_csv "$OUT/nri_by_threshold/nri_{tag}.csv"',
             "",
         ]
@@ -264,11 +271,16 @@ def emit_nri_sweep_commands(experiment_dirs, baseline_name, thresholds,
         'python - <<PY',
         "import glob, pandas as pd, os",
         f'out = os.path.join("{os.path.abspath(output_dir)}", "nri_by_threshold")',
-        'frames = [pd.read_csv(p) for p in sorted(glob.glob(os.path.join(out, "nri_*.csv")))]',
+        '# glob nri_0p05.csv ... nri_0p50.csv only: "nri_*.csv" also matched the',
+        '# combined file this step writes, so every re-run concatenated the previous',
+        '# combination onto the new rows and the file doubled in length.',
+        'parts = sorted(glob.glob(os.path.join(out, "nri_0p*.csv")))',
+        'frames = [pd.read_csv(p) for p in parts]',
         'if frames:',
         '    combined = pd.concat(frames, ignore_index=True)',
         '    combined.to_csv(os.path.join(out, "nri_all_thresholds.csv"), index=False)',
-        '    print("wrote", os.path.join(out, "nri_all_thresholds.csv"))',
+        '    print("wrote", os.path.join(out, "nri_all_thresholds.csv"),',
+        '          "from", len(parts), "per-threshold files,", len(combined), "rows")',
         "PY",
         "",
     ]
