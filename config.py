@@ -411,6 +411,19 @@ EXPERIMENTS = {
         n_features=100,
         feature_selection_method="selectkbest",
     ),
+    # Reviewer CW, point 6: without a conventional regularised regression on the
+    # SAME expanded predictors, the contribution of predictor breadth cannot be
+    # separated from the contribution of algorithm choice. Identical selector,
+    # feature count and tuning procedure as the two above, so the only thing
+    # that differs from xgb_expanded is the model class.
+    "logreg_expanded": ExperimentConfig(
+        name="logreg_expanded",
+        model_type="logreg",
+        feature_set="expanded",
+        n_features=100,
+        feature_selection_method="selectkbest",
+        n_trials=30,
+    ),
 }
 
 

@@ -462,6 +462,12 @@ def _save_fold_artifacts(output_dir, fold_num, exp, model, scaler, imputer, sele
     with open(f"{test_prefix}_best_params.json", "w") as f:
         json.dump(best_params, f, indent=2, default=str)
 
+    # The columns the model was actually fitted on, after selection. Without
+    # these a logistic regression's coefficients are an unlabelled vector, so
+    # the fitted model cannot be reported (TRIPOD+AI item 22) or reused.
+    with open(f"{test_prefix}_feature_names.json", "w") as f:
+        json.dump([str(n) for n in np.asarray(feature_names_fold)], f, indent=2)
+
     # patient_ids let the evaluation suite verify that two experiments scored
     # the same patients in the same order before computing a paired NRI.
     test_payload = {
