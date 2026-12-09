@@ -635,8 +635,9 @@ def main():
         print(f"#   {os.path.join(reports, 'lab_normalization_audit.csv')}")
         print(f"#   {os.path.join(reports, 'feature_inventory.csv')}")
         print("#")
-        print("# Then re-run without --etl-only, and add --skip-etl to reuse")
-        print("# the features.csv this just built.")
+        print("# Then re-run with neither --etl-only nor --etl. The ETL is off")
+        print("# by default, so the features.csv this just built is reused.")
+        print("# (--skip-etl is run_all.sh's flag; run_pipeline.py rejects it.)")
         print(f"{'#' * 70}\n")
         return
 
