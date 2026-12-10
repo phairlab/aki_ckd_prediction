@@ -52,6 +52,73 @@ if "--sequential" in _sys.argv:
                  "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
         _os.environ.setdefault(_var, "1")
 
+# ---------------------------------------------------------------------------
+# Interpreter guard -- must also run before ANY third-party import
+# ---------------------------------------------------------------------------
+# The server venv was built on top of another project's venv, and when that
+# project was deleted the interpreter symlink was left dangling. `activate`
+# still set VIRTUAL_ENV and still changed the prompt, but `python3` fell
+# through PATH to /usr/bin/python3, and the run died fifty lines into an
+# import chain complaining that numpy had no attribute 'bool'. Nothing in
+# that message points at the interpreter.
+#
+# An active VIRTUAL_ENV is not evidence that the venv's interpreter is the one
+# running. Check the interpreter itself, and say so plainly.
+#
+# Set AKI_ALLOW_SYSTEM_PYTHON=1 to bypass.
+
+def _check_interpreter():
+    if _os.environ.get("AKI_ALLOW_SYSTEM_PYTHON"):
+        return
+
+    venv = _os.environ.get("VIRTUAL_ENV")
+    in_venv = _sys.prefix != getattr(_sys, "base_prefix", _sys.prefix)
+
+    # A venv that is merely declared, not entered, is the failure this guard
+    # exists for, so name it specifically.
+    if not in_venv:
+        _sys.stderr.write("\n" + "!" * 72 + "\n")
+        _sys.stderr.write(
+            "Refusing to run: this is not the project's virtual environment.\n\n")
+        _sys.stderr.write("  interpreter : %s\n" % _sys.executable)
+        _sys.stderr.write("  sys.prefix  : %s\n" % _sys.prefix)
+        _sys.stderr.write("  VIRTUAL_ENV : %s\n" % (venv or "(unset)"))
+        if venv:
+            candidate = _os.path.join(venv, "bin", "python3")
+            _sys.stderr.write(
+                "\nVIRTUAL_ENV is set, so a venv was activated, but the\n"
+                "interpreter running is not its own. Invoke it directly:\n"
+                "  %s run_pipeline.py ...\n" % candidate)
+            if not _os.path.exists(candidate):
+                _sys.stderr.write(
+                    "\nThat path does not exist. The venv's interpreter symlink\n"
+                    "is broken; repoint bin/python at a real interpreter and fix\n"
+                    "'home' in pyvenv.cfg.\n")
+        else:
+            _sys.stderr.write("\nActivate the project venv first.\n")
+        _sys.stderr.write(
+            "\nSet AKI_ALLOW_SYSTEM_PYTHON=1 to override.\n")
+        _sys.stderr.write("!" * 72 + "\n\n")
+        raise SystemExit(2)
+
+    # Inside a venv but with the distro's packages still reachable. Legitimate
+    # when the venv was built with --system-site-packages, and a version-mixing
+    # hazard otherwise, so warn rather than refuse.
+    mixed = [d for d in _sys.path if "dist-packages" in d]
+    if mixed:
+        _sys.stderr.write(
+            "WARNING: system site-packages are on sys.path alongside the venv, "
+            "so imports may mix versions:\n")
+        for d in mixed:
+            _sys.stderr.write("  %s\n" % d)
+        _sys.stderr.write(
+            "  (unset PYTHONPATH, or rebuild the venv without "
+            "--system-site-packages)\n\n")
+
+
+_check_interpreter()
+
+
 import argparse
 import json
 import os
