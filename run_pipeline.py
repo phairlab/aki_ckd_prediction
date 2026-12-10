@@ -355,6 +355,16 @@ def write_ordering_file(experiment_dirs):
     reports = config.get_reports_dir()
     os.makedirs(reports, exist_ok=True)
 
+    # A missing label falls back to the bare experiment name, which then
+    # travels into figure legends and table rows. Say so loudly rather than
+    # letting "logreg_expanded" appear in a published figure.
+    unlabelled = [n for n in experiment_dirs if n not in config.EXPERIMENT_LABELS]
+    if unlabelled:
+        print("\n*** WARNING: no EXPERIMENT_LABELS entry for: %s"
+              % ", ".join(sorted(unlabelled)))
+        print("*** The raw experiment name will be used in every plot and "
+              "table. Add a label in config.py and re-run.\n")
+
     ordering = {os.path.basename(path): config.EXPERIMENT_LABELS.get(name, name)
                 for name, path in experiment_dirs.items()}
     path = os.path.join(reports, "ordering.json")
@@ -723,6 +733,19 @@ def main():
               f"{sorted(experiment_dirs)}")
     else:
         experiment_dirs = run_training_stage(args, devices)
+        # --experiments narrows what gets TRAINED. It must not narrow what gets
+        # REPORTED: ordering.json drives the evaluation script, the NRI calls
+        # and every table downstream, so writing only the retrained subset
+        # silently reduces the paper to whatever was last refitted. Merge in the
+        # experiments already on disk, with this run's directories winning.
+        from src.analysis.predictions import find_experiment_dirs
+        on_disk = find_experiment_dirs(config.get_experiments_dir())
+        on_disk.update(experiment_dirs)
+        if len(on_disk) > len(experiment_dirs):
+            print(f"\n[Ordering] carrying forward "
+                  f"{len(on_disk) - len(experiment_dirs)} experiment(s) not "
+                  f"retrained in this run")
+        experiment_dirs = on_disk
 
     # Written once here, so the analyses, the evaluation script and the NRI
     # sweep all reference the same file for the directories this run produced.

@@ -484,6 +484,7 @@ EXPERIMENT_LABELS = {
     "logreg_james_raw":      "Logistic Regression + James Features",
     "xgb_james_raw":         "XGBoost + James Features",
     "transformer_james_raw": "Transformer + James Features",
+    "logreg_expanded":       "Logistic Regression + Top 100 Expanded Features",
     "xgb_expanded":          "XGBoost + Top 100 Expanded Features",
     "transformer_expanded":  "Transformer + Top 100 Expanded Features",
 }
