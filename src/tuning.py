@@ -466,12 +466,18 @@ def summarise_tuning(output_dir: str) -> Optional[dict]:
     stability = {}
     for col in param_cols:
         raw = df[col]
-        if raw.notna().sum() == 0:
-            continue                      # never searched for this model type
         # A categorical whose selected value is None (class weighting off, say)
         # reaches this frame as NaN. Dropping those made a parameter that
         # actually varied look perfectly stable: class weighting was recorded
         # in one of ten transformer folds and was reported as fixed.
+        #
+        # Skipping an all-NaN column had the same effect one step further on.
+        # logreg_james_score selected class_weight=None in all ten folds, the
+        # column was dropped here as "never searched", and the parameter
+        # vanished from the report -- which is how a change from 'balanced' to
+        # None between the September and December runs went unnoticed until the
+        # threshold metrics moved under it. A column exists in this frame only
+        # because some fold recorded that key, so every column is reported.
         vals = raw.where(raw.notna(), "none")
         stability[col.replace("param_", "")] = {
             "n_distinct_across_folds": int(vals.nunique()),

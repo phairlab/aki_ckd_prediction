@@ -651,7 +651,12 @@ def _save_selected_params(results, output_dir):
     for i, r in enumerate(results, 1):
         row = {"fold": i, "n_features_used": r.get("n_features_used"),
                "elapsed_min": round(r["elapsed_sec"] / 60, 1)}
-        row.update({f"param_{k}": v for k, v in (r.get("best_params") or {}).items()})
+        # None is a selected value (class weighting off), not a missing one.
+        # Written bare it becomes an empty CSV cell, indistinguishable from a
+        # parameter this model never searched, and summarise_tuning then had
+        # no way to tell the two apart.
+        row.update({f"param_{k}": ("none" if v is None else v)
+                    for k, v in (r.get("best_params") or {}).items()})
         rows.append(row)
     df = pd.DataFrame(rows)
     df.to_csv(os.path.join(output_dir, "selected_hyperparameters.csv"), index=False)
