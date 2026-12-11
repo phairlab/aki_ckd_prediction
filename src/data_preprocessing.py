@@ -209,11 +209,17 @@ def cohort_cache_key():
         else:
             parts.append(f"{path}:missing")
 
-    helper = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                          "james_score_helpers.py")
-    if os.path.exists(helper):
-        with open(helper, "rb") as f:
-            parts.append("logic:" + hashlib.sha256(f.read()).hexdigest()[:16])
+    # Hash every module that shapes the cached frame, not only the score
+    # helpers. The cohort gained peak_creatinine_raw and age_admit_band in
+    # e601325, and the one thing standing between that change and a silently
+    # reused stale cache was remembering to bump schema: below by hand. Any
+    # edit to either module now invalidates the cache on its own.
+    here = os.path.dirname(os.path.abspath(__file__))
+    for mod in ("james_score_helpers.py", "data_preprocessing.py"):
+        mod_path = os.path.join(here, mod)
+        if os.path.exists(mod_path):
+            with open(mod_path, "rb") as f:
+                parts.append(mod + ":" + hashlib.sha256(f.read()).hexdigest()[:16])
 
     parts.append(f"upcr:{getattr(config, 'ALBUMINURIA_INCLUDE_UPCR', False)}")
     parts.append("schema:3")          # bump if the cached frame's shape changes
