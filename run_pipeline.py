@@ -530,9 +530,11 @@ def _environment_record():
         rec["git_commit"] = subprocess.check_output(
             ["git", "rev-parse", "--short", "HEAD"], cwd=config.PROJECT_ROOT,
             stderr=subprocess.DEVNULL).decode().strip()
+        # --untracked-files=no: the flag means "the code differs from the
+        # commit", not "there are stray files in the directory".
         rec["git_uncommitted_changes"] = bool(subprocess.check_output(
-            ["git", "status", "--porcelain"], cwd=config.PROJECT_ROOT,
-            stderr=subprocess.DEVNULL).decode().strip())
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            cwd=config.PROJECT_ROOT, stderr=subprocess.DEVNULL).decode().strip())
     except Exception:                                          # noqa: BLE001
         rec["git_commit"] = "unknown"
         rec["git_uncommitted_changes"] = None
