@@ -472,6 +472,92 @@ def _generator_commit():
         return "unknown"
 
 
+def _environment_record():
+    """Everything outside the code that can change a result.
+
+    The September and December runs of logreg_james_score had identical args,
+    identical data (mean inner AUROC agreed to sixteen digits) and no commit
+    between them touching the search, yet selected a different class_weight.
+    Nothing in either run recorded which interpreter or which optuna produced
+    it, so the question could not be settled from the artifacts. It can now.
+
+    TRIPOD+AI item 20 asks for this regardless.
+    """
+    import platform
+    import subprocess
+
+    rec = {
+        "started": datetime.now().isoformat(),
+        "python": sys.version.split()[0],
+        "executable": sys.executable,
+        "prefix": sys.prefix,
+        "platform": platform.platform(),
+        "hostname": platform.node(),
+        "random_seed": config.RANDOM_SEED,
+        "xgboost_n_jobs": getattr(config, "XGBOOST_N_JOBS", None),
+    }
+
+    try:
+        rec["git_commit"] = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=config.PROJECT_ROOT,
+            stderr=subprocess.DEVNULL).decode().strip()
+        rec["git_uncommitted_changes"] = bool(subprocess.check_output(
+            ["git", "status", "--porcelain"], cwd=config.PROJECT_ROOT,
+            stderr=subprocess.DEVNULL).decode().strip())
+    except Exception:                                          # noqa: BLE001
+        rec["git_commit"] = "unknown"
+        rec["git_uncommitted_changes"] = None
+
+    # optuna's TPE suggestion sequence is seeded but not stable across
+    # versions, so the version is part of the result, not a footnote.
+    versions = {}
+    for mod in ("numpy", "pandas", "sklearn", "scipy", "matplotlib",
+                "xgboost", "torch", "optuna", "shap"):
+        try:
+            versions[mod] = getattr(__import__(mod), "__version__", "unknown")
+        except Exception:                                      # noqa: BLE001
+            versions[mod] = None
+    rec["versions"] = versions
+
+    # Thread counts change floating-point summation order, which is how a
+    # tuning search ends up on a different trajectory (see config.XGBOOST_N_JOBS).
+    rec["env"] = {var: os.environ.get(var) for var in
+                  ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
+                   "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS",
+                   "CUDA_VISIBLE_DEVICES", "PYTHONHASHSEED", "VIRTUAL_ENV")}
+
+    features = config.get_features_path()
+    if features and os.path.exists(features):
+        stat = os.stat(features)
+        rec["features_csv"] = {
+            "path": features, "bytes": stat.st_size,
+            "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
+        }
+    else:
+        rec["features_csv"] = {"path": features, "bytes": None, "modified": None}
+
+    return rec
+
+
+def write_environment_record(reports_dir):
+    """Save the environment record next to the tables it produced."""
+    rec = _environment_record()
+    path = os.path.join(reports_dir, "run_environment.json")
+    with open(path, "w") as f:
+        json.dump(rec, f, indent=2, sort_keys=True)
+    v = rec["versions"]
+    print(f"# commit    : {rec['git_commit']}"
+          + ("  (UNCOMMITTED CHANGES)" if rec["git_uncommitted_changes"] else ""))
+    print(f"# python    : {rec['python']}  ({rec['prefix']})")
+    print(f"# versions  : numpy {v.get('numpy')}, sklearn {v.get('sklearn')}, "
+          f"xgboost {v.get('xgboost')}, torch {v.get('torch')}, "
+          f"optuna {v.get('optuna')}")
+    print(f"# seed      : {config.RANDOM_SEED}   "
+          f"OMP_NUM_THREADS={rec['env'].get('OMP_NUM_THREADS')}")
+    print(f"# recorded  : {path}")
+    return rec
+
+
 def _staleness_guard(commit):
     """Shell snippet warning that a generated script predates the checkout.
 
@@ -535,6 +621,23 @@ RESULTS="{os.path.abspath(results_root)}"
 ORDERING="{ordering_path}"
 REPORTS="{os.path.abspath(reports)}"
 
+# The interpreter that ran the training, by absolute path, NOT bare `python`.
+#
+# A bare `python` resolves through PATH at the moment this script runs, which
+# is not necessarily the environment the models were fitted in. That is how a
+# run trained under the venv came to be evaluated under /usr/bin/python3 and
+# died on numpy's removal of np.bool, fifty lines into an import chain that
+# named neither the interpreter nor the venv. Pinning it here means the
+# evaluation cannot drift away from the training that produced its inputs.
+PY="{sys.executable}"
+if [[ ! -x "$PY" ]]; then
+    echo "The interpreter this script was generated with is gone:" >&2
+    echo "    $PY" >&2
+    echo "Regenerate the script with --analyses-only under the interpreter" >&2
+    echo "you intend to evaluate with." >&2
+    exit 1
+fi
+
 cd "$EVAL_SUITE"
 
 # ---------------------------------------------------------------------------
@@ -550,7 +653,7 @@ cd "$EVAL_SUITE"
 # tree in the recalibrated state that everything downstream expects.
 # ---------------------------------------------------------------------------
 echo "=== Pass 1/2: pre-recalibration (Table A2.1, Figure A2.1) ==="
-python ldh_eval.py \\
+"$PY" ldh_eval.py \\
     --input_dir "$RESULTS" \\
     --recurse \\
     --threshold {config.PRIMARY_THRESHOLD} \\
@@ -575,7 +678,7 @@ echo "  pre-recalibration outputs -> $PRE"
 
 echo
 echo "=== Pass 2/2: recalibrated (Tables 4/5, Figures 2-4, A2.2) ==="
-python ldh_eval.py \\
+"$PY" ldh_eval.py \\
     --input_dir "$RESULTS" \\
     --recurse \\
     --recalibrate \\
@@ -587,7 +690,7 @@ python ldh_eval.py \\
     --seed {config.RANDOM_SEED}
 
 echo "=== Net reclassification at the primary threshold (Table 5) ==="
-python nri.py \\
+"$PY" nri.py \\
     --baseline_dir "{os.path.abspath(baseline_dir)}" \\
     --ordering "$ORDERING" \\
     --threshold {config.PRIMARY_THRESHOLD} \\
@@ -599,7 +702,7 @@ python nri.py \\
 
 echo "=== Equivalence on net reclassification (the manuscript's actual claim) ==="
 cd - >/dev/null
-python src/analysis/equivalence.py \\
+"$PY" src/analysis/equivalence.py \\
     --nri-csv "$REPORTS/nri_table5.csv" \\
     --output-dir "$REPORTS/equivalence"
 
@@ -694,10 +797,11 @@ def main():
         print(f"# threads   : OpenMP pinned to 1 (--sequential; see src/parallel.py)")
     print(f"# results   : {config.get_experiments_dir()}")
     print(f"# reports   : {config.get_reports_dir()}")
-    print(f"{'#' * 70}")
 
     setup_global_style()
     os.makedirs(config.get_reports_dir(), exist_ok=True)
+    write_environment_record(config.get_reports_dir())
+    print(f"{'#' * 70}")
 
     if args.etl or args.etl_only:
         run_etl_stage()

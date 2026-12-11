@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import os
 import json
+import sys
 
 import numpy as np
 import pandas as pd
@@ -244,6 +245,16 @@ def emit_nri_sweep_commands(experiment_dirs, baseline_name, thresholds,
         '    exit 1',
         'fi',
         "",
+        # Absolute interpreter, not bare `python`: this script is run by hand,
+        # often long after the training, and PATH at that moment is not
+        # necessarily the environment the predictions were produced in.
+        f'PY="{sys.executable}"',
+        'if [[ ! -x "$PY" ]]; then',
+        '    echo "Generated with an interpreter that is gone: $PY" >&2',
+        '    echo "Regenerate with run_pipeline.py --analyses-only" >&2',
+        '    exit 1',
+        'fi',
+        "",
         'cd "$EVAL_SUITE"',
         "",
     ]
@@ -251,7 +262,7 @@ def emit_nri_sweep_commands(experiment_dirs, baseline_name, thresholds,
         tag = f"{t:.2f}".replace(".", "p")
         lines += [
             f"echo '--- NRI at threshold {t:.2f} ---'",
-            "python nri.py \\",
+            '"$PY" nri.py \\',
             '    --baseline_dir "$BASELINE" \\',
             '    --ordering "$ORDERING" \\',
             f"    --threshold {t} \\",
@@ -268,7 +279,7 @@ def emit_nri_sweep_commands(experiment_dirs, baseline_name, thresholds,
         ]
     lines += [
         "echo 'Combining...'",
-        'python - <<PY',
+        '"$PY" - <<PY',
         "import glob, pandas as pd, os",
         f'out = os.path.join("{os.path.abspath(output_dir)}", "nri_by_threshold")',
         '# glob nri_0p05.csv ... nri_0p50.csv only: "nri_*.csv" also matched the',
