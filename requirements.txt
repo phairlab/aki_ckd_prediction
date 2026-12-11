@@ -1,24 +1,36 @@
+# What the code needs. For the exact versions that produced the results, use
+# requirements.lock.txt instead -- that is the file to install from.
+#
+# Pinned, not ranged. Optuna's TPE suggestion sequence is seeded but not
+# stable across versions, so an open range makes a run unreproducible even
+# with the seed fixed.
+
 # Core
-numpy>=1.24,<3
-pandas>=2.0
-scikit-learn>=1.3
-scipy>=1.10
-matplotlib>=3.7
+numpy==1.24.4
+pandas==2.0.3
+scikit-learn==1.3.2
+scipy==1.10.1
+matplotlib==3.7.5
 
 # Models
-xgboost>=2.0
-torch>=2.0
+xgboost==2.1.4
+torch==2.4.1
 
-# Hyperparameter search (editor point 1). Falls back to seeded random search
-# if absent, but TPE is what the manuscript should cite.
-optuna>=3.4
+# Hyperparameter search (editor point 1). src.tuning degrades to seeded random
+# search if this is missing, which is NOT what the Methods describe; a tuned
+# run now refuses to start rather than degrade silently (run_pipeline.py,
+# _require_optuna).
+optuna==4.5.0
 
 # Interpretability (editor point 6)
-shap>=0.44
+shap==0.44.1
+
+# The evaluation suite (../lancet-digital-health-eval-suite) runs in the same
+# environment and additionally needs these two.
+statsmodels==0.14.1
+seaborn==0.13.2
 
 # Optional: UMAP is not recomputed for the resubmission (the editor said it
-# need not be), but the module is kept working.
-umap-learn==0.5.6
-
-# The evaluation suite additionally needs statsmodels and seaborn; install its
-# own requirements.txt in the same environment if running both from one venv.
+# need not be) and config.perform_umap is False, so it is not installed in the
+# run environment. Install it only if you re-enable that analysis.
+# umap-learn==0.5.6

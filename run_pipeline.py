@@ -472,6 +472,35 @@ def _generator_commit():
         return "unknown"
 
 
+def _require_optuna(tuning_profile):
+    """Refuse to run a tuned pipeline without Optuna.
+
+    src.tuning degrades to seeded random search when Optuna cannot be
+    imported. That fallback is honest and seeded, but it is not what the
+    manuscript's Methods describe, and because it was silent it produced
+    three published logistic regression experiments by random search while
+    every other experiment used TPE: the December reruns of
+    logreg_james_score, logreg_james_raw and logreg_expanded all record
+    search=random, n_pruned=0. Nothing on the server had Optuna installed
+    and no one noticed. A tuned run now stops instead.
+    """
+    if tuning_profile == "off":
+        return
+    try:
+        from src.tuning import HAS_OPTUNA
+    except Exception as exc:                                   # noqa: BLE001
+        raise SystemExit("Could not import src.tuning: %s" % exc)
+    if not HAS_OPTUNA:
+        raise SystemExit(
+            "Optuna is not installed in this interpreter:\n"
+            "    %s\n"
+            "--tuning %s would silently fall back to seeded random search, "
+            "which is not the TPE search the manuscript reports.\n"
+            "Install it (see requirements.lock.txt), or pass --tuning off to "
+            "reproduce the untuned submitted configuration on purpose."
+            % (sys.executable, tuning_profile))
+
+
 def _environment_record():
     """Everything outside the code that can change a result.
 
@@ -797,6 +826,8 @@ def main():
         print(f"# threads   : OpenMP pinned to 1 (--sequential; see src/parallel.py)")
     print(f"# results   : {config.get_experiments_dir()}")
     print(f"# reports   : {config.get_reports_dir()}")
+
+    _require_optuna(args.tuning)
 
     setup_global_style()
     os.makedirs(config.get_reports_dir(), exist_ok=True)
