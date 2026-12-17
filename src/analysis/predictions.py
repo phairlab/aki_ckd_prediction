@@ -199,7 +199,21 @@ def find_experiment_dirs(results_root, names=None):
             continue
         # Later timestamps sort later, so a plain assignment keeps the newest.
         found[name] = path
-    return found
+
+    # Return in the order the manuscript presents the configurations, not the
+    # order they happened to run in. Every consumer inherits this dict's order
+    # -- ordering.json, the figure legends, the equivalence table, the
+    # threshold sweep -- so sorting here is what keeps them agreeing. Anything
+    # without a declared label goes last rather than being dropped.
+    # Imported here, not at module scope: this module is also imported by the
+    # evaluation suite, which does not put the project root on sys.path.
+    try:
+        import config
+        rank = {n: i for i, n in enumerate(config.EXPERIMENT_LABELS)}
+    except Exception:                                          # noqa: BLE001
+        return found
+    return {n: found[n] for n in
+            sorted(found, key=lambda n: (rank.get(n, len(rank)), n))}
 
 
 # ---------------------------------------------------------------------------

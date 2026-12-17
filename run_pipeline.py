@@ -365,19 +365,12 @@ def write_ordering_file(experiment_dirs):
         print("*** The raw experiment name will be used in every plot and "
               "table. Add a label in config.py and re-run.\n")
 
-    # Presentation order, not run order. find_experiment_dirs walks a sorted
-    # listing, so this dict arrives ordered by timestamp: logreg_expanded
-    # finished hours after the other two expanded models and so came last in
-    # every legend and table, while logistic regression led the other two
-    # groups. EXPERIMENT_LABELS is declared in the order the manuscript
-    # presents them, so follow that, and put anything unlabelled at the end
-    # rather than dropping it.
-    rank = {name: i for i, name in enumerate(config.EXPERIMENT_LABELS)}
-    ordered = sorted(experiment_dirs,
-                     key=lambda n: (rank.get(n, len(rank)), n))
-    ordering = {os.path.basename(experiment_dirs[name]):
-                config.EXPERIMENT_LABELS.get(name, name)
-                for name in ordered}
+    # experiment_dirs already arrives in presentation order, from
+    # find_experiment_dirs; preserve it rather than re-sorting here, so this
+    # file, the figure legends, the equivalence table and the threshold sweep
+    # cannot drift apart.
+    ordering = {os.path.basename(path): config.EXPERIMENT_LABELS.get(name, name)
+                for name, path in experiment_dirs.items()}
     path = os.path.join(reports, "ordering.json")
     with open(path, "w") as f:
         json.dump(ordering, f, indent=4)
